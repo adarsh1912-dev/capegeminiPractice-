@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-2: #334155;
+  --line: #475569;
+  --paper: #f8f5ee;
+  --ink: #1c1917;
+  --fg: #f1f5f9;
+  --muted: #94a3b8;
+  --accent: #e11d48;
+  --accent-dark: #9f1239;
+  --good: #14b8a6;
+  --good-dark: #0f766e;
+  --warn: #f59e0b;
+  --bad: #f43f5e;
+}
+
+html, body, #root { min-height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.tnum { font-variant-numeric: tabular-nums; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 1rem; }
+.paper { background: var(--paper); color: var(--ink); border-radius: 1rem; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; font-weight: 600; border-radius: .75rem; padding: .65rem 1.1rem; transition: transform .08s ease, background .15s ease, opacity .15s ease; cursor: pointer; user-select: none; }
+.btn:active { transform: scale(.97); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-dark); }
+.btn-good { background: var(--good-dark); color: #fff; }
+.btn-good:hover:not(:disabled) { background: var(--good); }
+.btn-ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+.btn-ghost:hover:not(:disabled) { background: var(--surface-2); }
+.btn-paper { background: var(--surface-2); color: var(--fg); }
+.chip { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--line); border-radius: 999px; padding: .2rem .7rem; font-size: .8rem; color: var(--muted); }
+.board-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 1.25rem; }
+
+@keyframes pulse-dot { 0%,100% { transform: scale(1); } 50% { transform: scale(1.25); } }
+.pulse-dot { animation: pulse-dot 1s ease-in-out infinite; }
+@keyframes pop-in { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: scale(1); } }
+.pop-in { animation: pop-in .18s ease-out both; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.fade-in { animation: fade-in .2s ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot, .pop-in, .fade-in { animation: none; }
+  .btn { transition: none; }
+}
