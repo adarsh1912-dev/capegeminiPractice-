@@ -18,7 +18,11 @@ import { join } from 'node:path';
 
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
-const EXEC_TIMEOUT_MS = 3000;
+const EXEC_TIMEOUT_MS = 5000;
+// Generous: free-tier CPUs are slow/shared, and <bits/stdc++.h> alone can
+// take ~9s to compile there. A killed compile has empty stderr, which used
+// to surface as a bare "compile error" — run() now reports the signal.
+const COMPILE_TIMEOUT_MS = 30_000;
 const MAX_BODY = 64 * 1024;
 const MAX_SOURCE = 32 * 1024;
 const MAX_TESTS = 20;
@@ -49,6 +53,7 @@ function run(cmd, args, opts = {}) {
         stdout: String(stdout ?? ''),
         stderr: String(stderr ?? ''),
         code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
+        signal: err?.signal ?? null,
       });
     });
     if (opts.stdin !== undefined) {
@@ -62,8 +67,8 @@ const LANGS = {
     file: 'main.c',
     async compile(dir, src) {
       writeFileSync(join(dir, 'main.c'), src);
-      const r = await run('gcc', ['-O2', '-std=c11', 'main.c', '-o', 'main'], { timeout: 8000, cwd: dir });
-      return r.code === 0 ? {} : { error: r.stderr || 'compile error' };
+      const r = await run('gcc', ['-O0', '-std=c11', 'main.c', '-o', 'main'], { timeout: COMPILE_TIMEOUT_MS, cwd: dir });
+      return r.code === 0 ? {} : { error: r.stderr || `compile failed (exit ${r.code}, signal ${r.signal ?? 'none'})` };
     },
     async exec(dir, stdin) {
       const r = await run(join(dir, 'main'), [], { stdin, cwd: dir });
@@ -74,8 +79,8 @@ const LANGS = {
     file: 'main.cpp',
     async compile(dir, src) {
       writeFileSync(join(dir, 'main.cpp'), src);
-      const r = await run('g++', ['-O2', '-std=c++17', 'main.cpp', '-o', 'main'], { timeout: 8000, cwd: dir });
-      return r.code === 0 ? {} : { error: r.stderr || 'compile error' };
+      const r = await run('g++', ['-O0', '-std=c++17', 'main.cpp', '-o', 'main'], { timeout: COMPILE_TIMEOUT_MS, cwd: dir });
+      return r.code === 0 ? {} : { error: r.stderr || `compile failed (exit ${r.code}, signal ${r.signal ?? 'none'})` };
     },
     async exec(dir, stdin) {
       const r = await run(join(dir, 'main'), [], { stdin, cwd: dir });
@@ -89,8 +94,8 @@ const LANGS = {
       const m = src.match(/public\s+class\s+(\w+)/);
       const name = m ? m[1] : 'Main';
       writeFileSync(join(dir, `${name}.java`), src);
-      const r = await run('javac', [`${name}.java`], { timeout: 12000, cwd: dir });
-      if (r.code !== 0) return { error: r.stderr || 'compile error' };
+      const r = await run('javac', [`${name}.java`], { timeout: COMPILE_TIMEOUT_MS, cwd: dir });
+      if (r.code !== 0) return { error: r.stderr || `compile failed (exit ${r.code}, signal ${r.signal ?? 'none'})` };
       return { mainClass: name };
     },
     async exec(dir, stdin, mainClass) {

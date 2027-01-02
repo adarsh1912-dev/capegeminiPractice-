@@ -28,3 +28,5 @@ dist-ssr
 shots/
 
 .commandcode/
+.vercel
+.env*
