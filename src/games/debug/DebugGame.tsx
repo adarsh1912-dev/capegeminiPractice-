@@ -20,6 +20,7 @@ interface Props {
   onRecord: (p: Progress) => void;
   progress: Progress;
   resetKey: number;
+  backRequest?: number;
 }
 
 type Phase = 'tutorial' | 'list' | 'playing' | 'done';
@@ -94,7 +95,7 @@ function fileNameFor(lang: Lang): string {
   return lang === 'C' ? 'main.c' : lang === 'C++' ? 'main.cpp' : 'Main.java';
 }
 
-export default function DebugGame({ mode, onHome, onRecord, progress, resetKey }: Props) {
+export default function DebugGame({ mode, onHome, onRecord, progress, resetKey, backRequest = 0 }: Props) {
   const exam = mode === 'exam';
   const [phase, setPhase] = useState<Phase>(() => (mode === 'exam' ? 'tutorial' : 'list'));
   const [prog, setProg] = useState<DebugProgram | null>(null);
@@ -122,6 +123,27 @@ export default function DebugGame({ mode, onHome, onRecord, progress, resetKey }
   const remaining = useCountdown(EXAM_SECONDS, exam && phase === 'playing', () => {
     submitRef.current?.();
   });
+
+  const backRequestRef = useRef(0);
+  useEffect(() => {
+    if (backRequest === 0 || backRequest === backRequestRef.current) return;
+    backRequestRef.current = backRequest;
+    if (phase === 'tutorial' || phase === 'list') {
+      onHome();
+    } else if (phase === 'playing') {
+      if (!exam) setPhase('list');
+      else if (window.confirm('Leave this exam? Your progress in this round will not be saved.')) onHome();
+    } else if (phase === 'done') {
+      onHome();
+    }
+  }, [backRequest, phase, exam, onHome]);
+
+  function handleExit() {
+    if (exam && phase === 'playing') {
+      if (!window.confirm('Leave this exam? Your progress in this round will not be saved.')) return;
+    }
+    onHome();
+  }
 
   useEffect(() => {
     setPhase(mode === 'exam' ? 'tutorial' : 'list');
@@ -267,7 +289,7 @@ export default function DebugGame({ mode, onHome, onRecord, progress, resetKey }
   if (phase === 'tutorial') {
     return (
       <div className="cap-shell">
-        <CapTopBar title="Debugging Assessment" timer={fmtCapClock(EXAM_SECONDS)} onExit={onHome} />
+        <CapTopBar title="Debugging Assessment" timer={fmtCapClock(EXAM_SECONDS)} backLabel="Back" onBack={onHome} onExit={handleExit} />
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-3xl px-5 py-9">
             <p className="text-[11px] font-bold uppercase tracking-[0.16em]" style={{ color: '#0070ad' }}>
@@ -333,7 +355,7 @@ export default function DebugGame({ mode, onHome, onRecord, progress, resetKey }
   if (phase === 'list') {
     return (
       <div className="cap-shell">
-        <CapTopBar title="Debugging Assessment — Practice" onExit={onHome}>
+        <CapTopBar title="Debugging Assessment — Practice" backLabel="Back to Home" onBack={onHome} onExit={onHome}>
           <span className="cap-meta">80 debugging questions</span>
         </CapTopBar>
         <main className="flex-1 overflow-y-auto">
@@ -426,7 +448,7 @@ export default function DebugGame({ mode, onHome, onRecord, progress, resetKey }
     const resultFaults = resultVariant.faultyLines;
     return (
       <div className="cap-shell">
-        <CapTopBar title="Debugging Assessment" onExit={onHome} />
+        <CapTopBar title="Debugging Assessment" backLabel="Back to Home" onBack={onHome} onExit={onHome} />
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-3xl px-5 py-8">
             <div className="cap-pane overflow-hidden">
@@ -663,7 +685,9 @@ export default function DebugGame({ mode, onHome, onRecord, progress, resetKey }
         title={isExam ? 'Debugging Assessment' : 'Debugging Assessment — Practice'}
         timer={timerText}
         urgent={urgent}
-        onExit={isExam ? onHome : () => setPhase('list')}
+        backLabel={isExam ? 'Back to Home' : 'All questions'}
+        onBack={isExam ? handleExit : () => setPhase('list')}
+        onExit={handleExit}
       >
         <span className="cap-meta">{isExam ? 'Question 1 of 1' : `Question ${prog.number} of ${PROGRAMS.length}`}</span>
         {!isExam && <span className="cap-meta">Untimed</span>}

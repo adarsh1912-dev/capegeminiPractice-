@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Star } from 'lucide-react';
+import { ArrowLeft, Star } from 'lucide-react';
 
 export function fmtAonClock(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -14,6 +14,8 @@ export function AonFrame(props: {
   clock: string;
   fraction: number;
   splash?: string | null;
+  backLabel?: string;
+  onBack?: () => void;
   onExit?: () => void;
   children: ReactNode;
 }) {
@@ -23,6 +25,18 @@ export function AonFrame(props: {
       <div className="aon-canvas">
         <header className="aon-header">
           <div className="flex min-w-0 items-center gap-2.5">
+            {props.onBack && (
+              <button
+                type="button"
+                className="aon-back"
+                onClick={props.onBack}
+                aria-label={props.backLabel ?? 'Back'}
+                title={props.backLabel ?? 'Back'}
+              >
+                <ArrowLeft size={16} />
+                <span>{props.backLabel ?? 'Back'}</span>
+              </button>
+            )}
             <span className="aon-logo">Aon</span>
             <span className="aon-slashes">//</span>
             <span className="truncate">{props.title}</span>
@@ -65,6 +79,9 @@ export function AonResults(props: {
 }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-5 py-10">
+      <button type="button" className="aon-btn aon-btn-soft mb-5 self-start" onClick={props.onHome}>
+        <ArrowLeft size={15} /> Back to Home
+      </button>
       <div className="w-full max-w-[560px]">
         <h1 className="mb-2 text-center text-[26px] font-normal" style={{ color: '#33414f' }}>Test complete</h1>
         <p className="mb-5 text-center text-[17px]" style={{ color: '#3e403d' }}>{props.headline}</p>

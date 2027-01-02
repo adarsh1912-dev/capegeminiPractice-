@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { LogOut, Timer } from 'lucide-react';
+import { ArrowLeft, LogOut, Timer } from 'lucide-react';
 
 export function fmtCapClock(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -12,11 +12,25 @@ export function CapTopBar(props: {
   title: string;
   timer?: string;
   urgent?: boolean;
+  backLabel?: string;
+  onBack?: () => void;
   onExit: () => void;
   children?: ReactNode;
 }) {
   return (
     <header className="cap-topbar">
+      {props.onBack && (
+        <button
+          type="button"
+          className="cap-back"
+          onClick={props.onBack}
+          aria-label={props.backLabel ?? 'Back'}
+          title={props.backLabel ?? 'Back'}
+        >
+          <ArrowLeft size={16} />
+          <span>{props.backLabel ?? 'Back'}</span>
+        </button>
+      )}
       <span className="cap-brand">Capgemini</span>
       <span className="cap-divider" aria-hidden />
       <span className="cap-title">{props.title}</span>

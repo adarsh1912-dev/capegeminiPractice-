@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Lightbulb, Play, RotateCcw, SkipForward, Undo2 } from 'lucide-react';
+import { ArrowLeft, Lightbulb, Play, RotateCcw, SkipForward, Undo2 } from 'lucide-react';
 import {
   applySlide, generateBoard, isSolved, maxSteps, SEED_BOARD, solveBoard, TIERS,
   type Block, type BoardState, type Dir, type GeneratedBoard, type Solution,
@@ -19,6 +19,7 @@ interface Props {
   onRecord: (p: Progress) => void;
   progress: Progress;
   resetKey: number;
+  backRequest?: number;
 }
 
 interface HistEntry { state: BoardState; moves: number; lastPiece: string | null; lastDir: Dir | null }
@@ -57,10 +58,13 @@ function MiniExample() {
   );
 }
 
-function MotionInstructions({ exam, onStart }: { exam: boolean; onStart: () => void }) {
+function MotionInstructions({ exam, onStart, onHome }: { exam: boolean; onStart: () => void; onHome: () => void }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-5 py-10">
       <div className="w-full max-w-[700px]">
+        <button type="button" className="aon-back-page mb-4" onClick={onHome} aria-label="Back to home">
+          <ArrowLeft size={15} /> Back
+        </button>
         <h1 className="text-center text-[26px] font-normal" style={{ color: '#33414f' }}>Complex Planning Capability</h1>
         <p className="mb-6 text-center text-sm" style={{ color: '#6c716d' }}>motionChallenge</p>
         <div className="aon-panel rounded-sm p-6">
@@ -87,7 +91,7 @@ function MotionInstructions({ exam, onStart }: { exam: boolean; onStart: () => v
   );
 }
 
-export default function MotionGame({ mode, onHome, onRecord, progress, resetKey }: Props) {
+export default function MotionGame({ mode, onHome, onRecord, progress, resetKey, backRequest = 0 }: Props) {
   const exam = mode === 'exam';
   const [phase, setPhase] = useState<'tutorial' | 'playing' | 'done'>('tutorial');
   const [gen, setGen] = useState<GeneratedBoard | null>(null);
@@ -181,6 +185,20 @@ export default function MotionGame({ mode, onHome, onRecord, progress, resetKey 
     setSplashText(null);
     loadBoard(exam ? 0 : -1); // practice opens on the known seed board
   };
+
+  const backRequestRef = useRef(0);
+  useEffect(() => {
+    if (backRequest === 0 || backRequest === backRequestRef.current) return;
+    backRequestRef.current = backRequest;
+    if (phase === 'tutorial') {
+      onHome();
+    } else if (phase === 'playing') {
+      if (!exam || window.confirm('Leave this exam? Your progress in this round will not be saved.')) {
+        onHome();
+      }
+    }
+    // phase === 'done' already landed on results; stay there.
+  }, [backRequest, phase, exam, onHome]);
 
   const commitSlide = useCallback((pieceId: string, dir: Dir, steps: number, pushHistory = true) => {
     if (!state || showSolution) return;
@@ -446,9 +464,11 @@ export default function MotionGame({ mode, onHome, onRecord, progress, resetKey 
         level={1}
         clock={exam ? fmtAonClock(EXAM_SECONDS) : 'Practice'}
         fraction={exam ? 1 : 0}
+        backLabel="Back"
+        onBack={onHome}
         onExit={onHome}
       >
-        <MotionInstructions exam={exam} onStart={startPlaying} />
+        <MotionInstructions exam={exam} onStart={startPlaying} onHome={onHome} />
       </AonFrame>
     );
   }
@@ -484,6 +504,12 @@ export default function MotionGame({ mode, onHome, onRecord, progress, resetKey 
       clock={clockText}
       fraction={clockFraction}
       splash={splashText}
+      backLabel="Back to Home"
+      onBack={() => {
+        if (!exam || window.confirm('Leave this exam? Your progress in this round will not be saved.')) {
+          onHome();
+        }
+      }}
       onExit={onHome}
     >
       <div className="flex flex-1 flex-col items-center px-4 pb-10 pt-7">

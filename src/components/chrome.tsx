@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Home, Timer, Trophy, X } from 'lucide-react';
+import { ArrowLeft, Home, Timer, Trophy, X } from 'lucide-react';
 import { fmtClock } from '../lib/useCountdown';
 
 export function TopBar(props: {
@@ -9,11 +9,18 @@ export function TopBar(props: {
   totalSeconds?: number;
   tally: ReactNode;
   onHome: () => void;
+  onBack?: () => void;
+  backLabel?: string;
 }) {
   const urgent = props.secondsLeft !== undefined && props.secondsLeft <= 30;
   return (
     <header className="sticky top-0 z-30 border-b" style={{ background: 'var(--surface)', borderColor: 'var(--line)' }}>
       <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-4 py-3">
+        {props.onBack && (
+          <button type="button" className="btn btn-ghost !px-3" onClick={props.onBack} aria-label={props.backLabel ?? 'Back'} title={props.backLabel ?? 'Back'}>
+            <ArrowLeft size={18} />
+          </button>
+        )}
         <button className="btn btn-ghost !px-3" onClick={props.onHome} aria-label="Back to home">
           <Home size={18} />
         </button>

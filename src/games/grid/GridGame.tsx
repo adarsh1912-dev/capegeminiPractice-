@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import {
   GRID_COLS, GRID_ROWS, ROUNDS, gradeRecall, makeDistraction, makeDotSequence,
   type Cell, type Distraction,
@@ -22,6 +23,7 @@ interface Props {
   onRecord: (p: Progress) => void;
   progress: Progress;
   resetKey: number;
+  backRequest?: number;
 }
 
 interface TaskResult {
@@ -63,10 +65,14 @@ function GridInstructions(props: {
   practiceSpeed: 'calm' | 'exam';
   setPracticeSpeed: (s: 'calm' | 'exam') => void;
   onStart: () => void;
+  onHome: () => void;
 }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-5 py-10">
       <div className="w-full max-w-[680px]">
+        <button type="button" className="aon-back-page mb-4" onClick={props.onHome} aria-label="Back to home">
+          <ArrowLeft size={15} /> Back
+        </button>
         <h1 className="text-center text-[26px] font-normal" style={{ color: '#33414f' }}>Working Memory</h1>
         <p className="mb-6 text-center text-sm" style={{ color: '#6c716d' }}>gridChallenge</p>
         <div className="aon-panel rounded-sm p-6">
@@ -114,7 +120,7 @@ function GridInstructions(props: {
   );
 }
 
-export default function GridGame({ mode, onHome, onRecord, progress, resetKey }: Props) {
+export default function GridGame({ mode, onHome, onRecord, progress, resetKey, backRequest = 0 }: Props) {
   const exam = mode === 'exam';
   const [phase, setPhase] = useState<Phase>('tutorial');
   const [roundIdx, setRoundIdx] = useState(0);
@@ -283,6 +289,22 @@ export default function GridGame({ mode, onHome, onRecord, progress, resetKey }:
     return () => window.clearTimeout(id);
   }, [exam, phase, roundIdx, taskIdx]);
 
+  const handleBack = useCallback(() => {
+    if (exam && phase !== 'tutorial' && phase !== 'done') {
+      if (!window.confirm('Leave this exam? Your progress in this round will not be saved.')) return;
+    }
+    clearTimer();
+    clearSplash();
+    onHome();
+  }, [exam, phase, onHome]);
+
+  const backRequestRef = useRef(0);
+  useEffect(() => {
+    if (backRequest === 0 || backRequest === backRequestRef.current) return;
+    backRequestRef.current = backRequest;
+    handleBack();
+  }, [backRequest, handleBack]);
+
   function finishExam() {
     clearTimer();
     clearSplash();
@@ -352,6 +374,8 @@ export default function GridGame({ mode, onHome, onRecord, progress, resetKey }:
         level={1}
         clock={exam ? fmtAonClock(EXAM_SECONDS) : 'Practice'}
         fraction={exam ? 1 : 0}
+        backLabel="Back"
+        onBack={onHome}
         onExit={onHome}
       >
         <GridInstructions
@@ -361,6 +385,7 @@ export default function GridGame({ mode, onHome, onRecord, progress, resetKey }:
           practiceSpeed={practiceSpeed}
           setPracticeSpeed={setPracticeSpeed}
           onStart={startFromTutorial}
+          onHome={onHome}
         />
       </AonFrame>
     );
@@ -397,6 +422,8 @@ export default function GridGame({ mode, onHome, onRecord, progress, resetKey }:
       clock={clockText}
       fraction={clockFraction}
       splash={splash}
+      backLabel="Back to Home"
+      onBack={handleBack}
       onExit={onHome}
     >
       <div className="flex flex-1 flex-col items-center px-4 pb-8 pt-3 sm:px-8">

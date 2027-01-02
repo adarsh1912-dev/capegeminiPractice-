@@ -87,6 +87,37 @@ body {
 
 .aon-logo { font-size: 18px; font-weight: 700; letter-spacing: -.02em; line-height: 1; }
 .aon-slashes { color: rgba(255, 255, 255, .55); font-size: 13px; letter-spacing: -.05em; }
+.aon-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, .28);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .08);
+  color: rgba(255, 255, 255, .92);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.aon-back:hover { background: rgba(255, 255, 255, .18); color: #fff; }
+.aon-back-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #c3c8c3;
+  border-radius: 7px;
+  background: #fff;
+  color: #2f4a63;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.aon-back-page:hover { background: #eef1f3; }
 .aon-exit { background: none; border: none; color: rgba(255, 255, 255, .72); font-size: 12px; padding: 2px 4px; cursor: pointer; }
 .aon-exit:hover { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
 
@@ -195,6 +226,22 @@ button.aon-grid-dot:not(:disabled) { cursor: pointer; }
 }
 .cap-brand { font-size: 19px; font-weight: 750; letter-spacing: -.015em; }
 .cap-divider { width: 1px; height: 22px; background: rgba(255, 255, 255, .22); }
+.cap-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, .28);
+  background: rgba(255, 255, 255, .1);
+  color: rgba(255, 255, 255, .95);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cap-back:hover { background: rgba(255, 255, 255, .2); }
 .cap-title { font-size: 13.5px; color: rgba(255, 255, 255, .86); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cap-meta {
   display: inline-flex;
