@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+  runner:
+    name: Runner image + smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build runner image
+        run: docker build -t capegenini-runner .
+
+      - name: Start runner
+        run: |
+          docker run -d --name runner -p 8787:8787 \
+            -e ALLOWED_ORIGIN='*' \
+            capegenini-runner
+          for i in $(seq 1 30); do
+            curl -fs http://127.0.0.1:8787/health && break || sleep 2
+          done
+
+      - name: Run C, C++, Java, Python programs
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() { # $1=label $2=payload $3=expected output
+            out=$(curl -fs -X POST http://127.0.0.1:8787/run \
+              -H 'Content-Type: application/json' -d "$2")
+            echo "$1 -> $out"
+            grep -q "\"output\":\"$3\"" <<<"$out"
+          }
+          check C '{"language":"C","source":"#include <stdio.h>\nint main(void){int x;scanf(\"%d\",&x);printf(\"%d\",x+1);return 0;}","tests":[{"stdin":"41"}]}' 42
+          check CPP '{"language":"C++","source":"#include <iostream>\nint main(){int x;std::cin>>x;std::cout<<x*2;return 0;}","tests":[{"stdin":"21"}]}' 42
+          check JAVA '{"language":"Java","source":"import java.util.Scanner;public class Main{public static void main(String[] a){Scanner s=new Scanner(System.in);System.out.print(s.nextInt()-1);}}","tests":[{"stdin":"43"}]}' 42
+          check PY '{"language":"Python","source":"print(int(input())+0)","tests":[{"stdin":"42"}]}' 42
+
+      - name: Compile error is reported, not fatal
+        run: |
+          out=$(curl -fs -X POST http://127.0.0.1:8787/run \
+            -H 'Content-Type: application/json' \
+            -d '{"language":"C","source":"int main( {","tests":[{"stdin":""}]}')
+          echo "$out"; grep -q compileError <<<"$out"
+
+      # Render also auto-deploys on push via the Blueprint connection; this
+      # hook (Settings -> Deploy Hook in Render, stored as a repo secret)
+      # makes deployments wait for a green CI run. Optional: no-op if unset.
+      - name: Trigger Render deploy
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -n "$RENDER_DEPLOY_HOOK_URL" ]; then
+            curl -fs -X POST "$RENDER_DEPLOY_HOOK_URL"
+          else
+            echo "RENDER_DEPLOY_HOOK_URL not set — Render Blueprint auto-deploy handles this."
+          fi

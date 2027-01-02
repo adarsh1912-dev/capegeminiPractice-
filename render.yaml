@@ -1,0 +1,24 @@
+# Render Blueprint — free Docker web service for runner-server.mjs.
+# Connect this repo at https://dashboard.render.com -> New -> Blueprint,
+# or use the "Deploy to Render" button. Every push to main redeploys (CI/CD).
+# Free plan: spins down after ~15 min idle; first request after that takes
+# ~1 min to wake. The frontend's VITE_RUNNER_URL points here.
+services:
+  - type: web
+    name: capegenini-runner
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      # Restrict CORS to your deployed frontend origin, e.g.
+      # https://capegemini-practice.vercel.app  (use * only for testing)
+      - key: ALLOWED_ORIGIN
+        sync: false
+      # Optional shared secret; if set, the frontend must send it via
+      # VITE_RUNNER_TOKEN. Note anything in a frontend bundle is public —
+      # this only stops casual abuse, ALLOWED_ORIGIN + limits do the rest.
+      - key: RUNNER_TOKEN
+        sync: false

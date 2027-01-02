@@ -1,5 +1,5 @@
 export interface SessionRecord {
-  game: 'motion' | 'grid';
+  game: 'motion' | 'grid' | 'debug';
   mode: 'exam' | 'practice';
   date: string; // ISO
   summary: string;
@@ -48,6 +48,6 @@ export function recordSession(p: Progress, rec: Omit<SessionRecord, 'date'>): Pr
   return next;
 }
 
-export function bestFor(p: Progress, game: 'motion' | 'grid', mode: 'exam' | 'practice'): number | undefined {
+export function bestFor(p: Progress, game: 'motion' | 'grid' | 'debug', mode: 'exam' | 'practice'): number | undefined {
   return p.bests[`${game}-${mode}`];
 }

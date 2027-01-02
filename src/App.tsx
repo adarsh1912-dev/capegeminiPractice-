@@ -2,9 +2,10 @@ import { useCallback, useState } from 'react';
 import Home from './components/Home';
 import MotionGame from './games/motion/MotionGame';
 import GridGame from './games/grid/GridGame';
+import DebugGame from './games/debug/DebugGame';
 import { loadProgress, type Progress } from './lib/storage';
 
-type Route = { screen: 'home' } | { screen: 'motion' | 'grid'; mode: 'exam' | 'practice'; key: number };
+type Route = { screen: 'home' } | { screen: 'motion' | 'grid' | 'debug'; mode: 'exam' | 'practice'; key: number };
 
 export default function App() {
   const [route, setRoute] = useState<Route>({ screen: 'home' });
@@ -28,6 +29,16 @@ export default function App() {
       )}
       {route.screen === 'grid' && (
         <GridGame
+          key={route.key}
+          mode={route.mode}
+          progress={progress}
+          resetKey={route.key}
+          onHome={goHome}
+          onRecord={handleRecord}
+        />
+      )}
+      {route.screen === 'debug' && (
+        <DebugGame
           key={route.key}
           mode={route.mode}
           progress={progress}

@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Brain, Check, Eye, RotateCcw, Send } from 'lucide-react';
 import {
-  GRID_SIZE, ROUNDS, gradeRecall, makeDistraction, makeDotSequence,
+  GRID_COLS, GRID_ROWS, ROUNDS, gradeRecall, makeDistraction, makeDotSequence,
   type Cell, type Distraction,
 } from './engine';
 import { DistractionPrompt, YesNoButtons } from './distractions';
-import { TopBar, Tutorial, ResultsScreen } from '../../components/chrome';
+import { AonFrame, AonResults, fmtAonClock } from '../../components/AonChrome';
 import { useCountdown } from '../../lib/useCountdown';
 import { recordSession, type Progress } from '../../lib/storage';
 
@@ -13,8 +12,9 @@ const EXAM_SECONDS = 12 * 60;
 const ENCODE_MS_EXAM = 2000;
 const DISTRACT_S_EXAM = 8;
 const RECALL_S_EXAM = 12;
+const SPLASH_MS = 1400;
 
-type Phase = 'tutorial' | 'encode' | 'distract' | 'recall' | 'review' | 'done';
+type Phase = 'tutorial' | 'splash' | 'encode' | 'distract' | 'recall' | 'review' | 'done';
 
 interface Props {
   mode: 'exam' | 'practice';
@@ -33,6 +33,87 @@ interface TaskResult {
   distractTotal: number;
 }
 
+interface DotPos { x: number; y: number }
+
+/** Deterministic jittered 4x5 field of dot positions, like aon's scattered grid. */
+function makePositions(seed: number): DotPos[] {
+  let s = seed >>> 0;
+  const rnd = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  const out: DotPos[] = [];
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      const jx = (rnd() - 0.5) * 0.5;
+      const jy = (rnd() - 0.5) * 0.44;
+      out.push({
+        x: ((c + 0.5 + jx) / GRID_COLS) * 100,
+        y: ((r + 0.5 + jy) / GRID_ROWS) * 100,
+      });
+    }
+  }
+  return out;
+}
+
+function GridInstructions(props: {
+  exam: boolean;
+  practiceDots: number;
+  setPracticeDots: (n: number) => void;
+  practiceSpeed: 'calm' | 'exam';
+  setPracticeSpeed: (s: 'calm' | 'exam') => void;
+  onStart: () => void;
+}) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-5 py-10">
+      <div className="w-full max-w-[680px]">
+        <h1 className="text-center text-[26px] font-normal" style={{ color: '#33414f' }}>Working Memory</h1>
+        <p className="mb-6 text-center text-sm" style={{ color: '#6c716d' }}>gridChallenge</p>
+        <div className="aon-panel rounded-sm p-6">
+          <ul className="space-y-3 text-[15px] leading-relaxed" style={{ color: '#3e403d' }}>
+            <li><strong>Memorise:</strong> a dot lights up one at a time on the board. Give each dot a short name, like “row 2, column 4”, and keep the order.</li>
+            <li><strong>Between dots:</strong> answer a quick question — is the pattern symmetrical, rotated but identical, or is the line equation correct? Press <strong>yes</strong> or <strong>no</strong>.</li>
+            <li><strong>Recall:</strong> tap the dots in the exact order they appeared and press <strong>submit</strong>. Tap the last dot again to undo it.</li>
+            {props.exam
+              ? <li>You have <strong>twelve minutes</strong>: three levels, three tasks per level. Dots per task grow from 3 to 5.</li>
+              : <li>Practice is untimed unless you choose exam pace; after each task you can review the true order.</li>}
+          </ul>
+          {!props.exam && (
+            <div className="mt-5 flex flex-wrap gap-5 border-t pt-4" style={{ borderColor: '#d6d9d5' }}>
+              <label className="flex items-center gap-2 text-sm" style={{ color: '#3e403d' }}>
+                Dots per sequence
+                <select
+                  className="aon-select"
+                  value={props.practiceDots}
+                  onChange={(e) => props.setPracticeDots(Number(e.target.value))}
+                >
+                  {[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} dots</option>)}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-sm" style={{ color: '#3e403d' }}>
+                Pace
+                <select
+                  className="aon-select"
+                  value={props.practiceSpeed}
+                  onChange={(e) => props.setPracticeSpeed(e.target.value as 'calm' | 'exam')}
+                >
+                  <option value="calm">Calm</option>
+                  <option value="exam">Exam pace</option>
+                </select>
+              </label>
+            </div>
+          )}
+        </div>
+        <div className="mt-7 flex justify-center">
+          <button type="button" className="aon-btn min-w-[190px]" onClick={props.onStart}>
+            {props.exam ? 'start' : 'start practice'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function GridGame({ mode, onHome, onRecord, progress, resetKey }: Props) {
   const exam = mode === 'exam';
   const [phase, setPhase] = useState<Phase>('tutorial');
@@ -48,17 +129,22 @@ export default function GridGame({ mode, onHome, onRecord, progress, resetKey }:
   const [lastGrade, setLastGrade] = useState<TaskResult | null>(null);
   const [practiceDots, setPracticeDots] = useState(4);
   const [practiceSpeed, setPracticeSpeed] = useState<'calm' | 'exam'>('calm');
+  const [layoutSeed, setLayoutSeed] = useState(1234567);
+  const [encodeLeftMs, setEncodeLeftMs] = useState(0);
   const recordedRef = useRef(false);
   const timerRef = useRef<number | null>(null);
+  const splashTimerRef = useRef<number | null>(null);
 
   const remaining = useCountdown(EXAM_SECONDS, exam && phase !== 'tutorial' && phase !== 'done', () => finishExam());
 
   const encodeMs = exam || practiceSpeed === 'exam' ? ENCODE_MS_EXAM : 3200;
   const totalTasks = ROUNDS.reduce((a, r) => a + r.tasks, 0);
-  const taskNumber = ROUNDS.slice(0, roundIdx).reduce((a, r) => a + r.tasks, 0) + taskIdx + 1;
   const timed = exam || practiceSpeed === 'exam';
 
-  const clearTimer = () => { if (timerRef.current) { window.clearTimeout(timerRef.current); timerRef.current = null; } };
+  const positions = useMemo(() => makePositions(layoutSeed), [layoutSeed]);
+
+  const clearTimer = () => { if (timerRef.current !== null) { window.clearTimeout(timerRef.current); timerRef.current = null; } };
+  const clearSplash = () => { if (splashTimerRef.current !== null) { window.clearTimeout(splashTimerRef.current); splashTimerRef.current = null; } };
 
   function dotsForRound(r: number) {
     return exam ? ROUNDS[r].dots : practiceDots;
@@ -66,35 +152,71 @@ export default function GridGame({ mode, onHome, onRecord, progress, resetKey }:
 
   function startTask(r: number) {
     clearTimer();
-    const seq = makeDotSequence(GRID_SIZE, dotsForRound(r));
+    clearSplash();
+    const seq = makeDotSequence(GRID_ROWS, GRID_COLS, dotsForRound(r));
     setSequence(seq);
+    setLayoutSeed(Math.floor(Math.random() * 1_000_000_000));
     setDotIdx(0);
     setTapped([]);
     setDistractLog([]);
     setLit(null);
     setLastGrade(null);
+    setDistraction(null);
     setPhase('encode');
     scheduleEncode(seq, 0);
+  }
+
+  function beginRound(r: number) {
+    clearTimer();
+    clearSplash();
+    setRoundIdx(r);
+    setTaskIdx(0);
+    setSequence([]);
+    setTapped([]);
+    setDistractLog([]);
+    setLit(null);
+    setLastGrade(null);
+    setDistraction(null);
+    setPhase('splash');
+    splashTimerRef.current = window.setTimeout(() => {
+      splashTimerRef.current = null;
+      startTask(r);
+    }, SPLASH_MS);
   }
 
   function scheduleEncode(seq: Cell[], idx: number) {
     clearTimer();
     setLit(seq[idx] ?? null);
     timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
       setLit(null);
-      const d = makeDistraction();
-      setDistraction(d);
+      setDistraction(makeDistraction());
       setPhase('distract');
     }, encodeMs);
   }
 
-  useEffect(() => () => clearTimer(), []);
+  useEffect(() => () => { clearTimer(); clearSplash(); }, []);
 
   useEffect(() => {
+    clearTimer();
+    clearSplash();
     setPhase('tutorial'); setRoundIdx(0); setTaskIdx(0); setResults([]); setSequence([]);
     setLit(null); setDistraction(null); setTapped([]); setDistractLog([]); recordedRef.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, resetKey]);
+
+  // live encode countdown for the Aon-style timer bar
+  useEffect(() => {
+    if (phase !== 'encode') return;
+    const end = performance.now() + encodeMs;
+    setEncodeLeftMs(encodeMs);
+    const id = window.setInterval(() => {
+      const left = Math.max(0, end - performance.now());
+      setEncodeLeftMs(left);
+      if (left <= 0) window.clearInterval(id);
+    }, 80);
+    return () => window.clearInterval(id);
+  }, [phase, dotIdx, encodeMs]);
 
   function answerDistraction(yes: boolean) {
     clearTimer();
@@ -115,7 +237,6 @@ export default function GridGame({ mode, onHome, onRecord, progress, resetKey }:
 
   // distract auto-timeout (exam pace)
   const distractSecs = useCountdown(timed ? DISTRACT_S_EXAM : 0, timed && phase === 'distract', () => {
-    // timeout counts as unanswered/wrong
     setDistractLog((log) => [...log, false]);
     if (dotIdx + 1 >= sequence.length) { setPhase('recall'); setTapped([]); }
     else { const n = dotIdx + 1; setDotIdx(n); setPhase('encode'); scheduleEncode(sequence, n); }
@@ -147,16 +268,24 @@ export default function GridGame({ mode, onHome, onRecord, progress, resetKey }:
       setTaskIdx(nt);
       startTask(roundIdx);
     } else if (roundIdx + 1 < ROUNDS.length) {
-      const nr = roundIdx + 1;
-      setRoundIdx(nr); setTaskIdx(0);
-      startTask(nr);
+      beginRound(roundIdx + 1);
     } else {
       finishExam();
     }
   }
+  const nextTaskRef = useRef(nextTask);
+  nextTaskRef.current = nextTask;
+
+  // exam: auto-advance after a short transition, no feedback shown
+  useEffect(() => {
+    if (!exam || phase !== 'review') return;
+    const id = window.setTimeout(() => nextTaskRef.current(), 900);
+    return () => window.clearTimeout(id);
+  }, [exam, phase, roundIdx, taskIdx]);
 
   function finishExam() {
     clearTimer();
+    clearSplash();
     setPhase('done');
     if (!recordedRef.current) {
       recordedRef.current = true;
@@ -189,19 +318,59 @@ export default function GridGame({ mode, onHome, onRecord, progress, resetKey }:
     return { tot, cor, dTot, dCor, pct: tot ? Math.round((cor / tot) * 100) : 0 };
   }, [results]);
 
-  const tally = exam ? (
-    <span className="chip tnum !text-sm">Task {Math.min(taskNumber, totalTasks)}/{totalTasks} · Dots {stats.cor}/{stats.tot}</span>
-  ) : (
-    <span className="chip !text-sm">Practice · Dot {Math.min(dotIdx + 1, Math.max(sequence.length, 1))}/{sequence.length || '—'}</span>
-  );
+  let clockText: string;
+  let clockFraction: number;
+  if (!timed) {
+    clockText = 'Practice';
+    clockFraction = 0;
+  } else if (phase === 'encode') {
+    clockText = fmtAonClock(Math.ceil(encodeLeftMs / 1000));
+    clockFraction = encodeMs > 0 ? encodeLeftMs / encodeMs : 0;
+  } else if (phase === 'distract') {
+    clockText = fmtAonClock(distractSecs);
+    clockFraction = distractSecs / DISTRACT_S_EXAM;
+  } else if (phase === 'recall') {
+    clockText = fmtAonClock(recallSecs);
+    clockFraction = recallSecs / RECALL_S_EXAM;
+  } else {
+    clockText = fmtAonClock(remaining);
+    clockFraction = remaining / EXAM_SECONDS;
+  }
+
+  const startFromTutorial = () => {
+    setResults([]);
+    setRoundIdx(0);
+    setTaskIdx(0);
+    recordedRef.current = false;
+    beginRound(0);
+  };
+
+  if (phase === 'tutorial') {
+    return (
+      <AonFrame
+        title="gridChallenge"
+        level={1}
+        clock={exam ? fmtAonClock(EXAM_SECONDS) : 'Practice'}
+        fraction={exam ? 1 : 0}
+        onExit={onHome}
+      >
+        <GridInstructions
+          exam={exam}
+          practiceDots={practiceDots}
+          setPracticeDots={setPracticeDots}
+          practiceSpeed={practiceSpeed}
+          setPracticeSpeed={setPracticeSpeed}
+          onStart={startFromTutorial}
+        />
+      </AonFrame>
+    );
+  }
 
   if (phase === 'done') {
     const dPct = stats.dTot ? Math.round((stats.dCor / stats.dTot) * 100) : 0;
     return (
-      <div>
-        <TopBar title="Grid Challenge" modeLabel={exam ? 'Exam · 12 minutes' : 'Practice'} tally={tally} onHome={onHome} />
-        <ResultsScreen
-          title="Grid Challenge complete"
+      <AonFrame title="gridChallenge" level={roundIdx + 1} clock="00:00" fraction={0} onExit={onHome}>
+        <AonResults
           headline={`${stats.pct}% dot recall (${stats.cor}/${stats.tot})`}
           rows={[
             { label: 'Dots recalled in correct order', value: `${stats.cor} / ${stats.tot}` },
@@ -209,203 +378,122 @@ export default function GridGame({ mode, onHome, onRecord, progress, resetKey }:
             { label: 'Distraction questions', value: `${stats.dCor} / ${stats.dTot} (${dPct}%)` },
             { label: 'Tasks completed', value: `${results.length} / ${totalTasks}` },
           ]}
-          verdict="First-timers typically recall a little over half the dots — beating 50% is a strong start, and repeated attempts push recall toward 80%. Name each dot's position out loud as it lights ('row 3, column 1'), answer the distraction fast, and rehearse the sequence during recall."
+          verdict="First-timers typically recall a little over half the dots. Name each dot's position as it lights, answer the question between dots quickly, and rehearse the sequence in order."
           onHome={onHome}
           onAgain={() => { setResults([]); setRoundIdx(0); setTaskIdx(0); recordedRef.current = false; setPhase('tutorial'); }}
-          againLabel="Play again"
+          againLabel="play again"
         />
-      </div>
+      </AonFrame>
     );
   }
 
-  const showPath = phase === 'review' && !exam && lastGrade;
-  const pathIndex = (cell: Cell) => (showPath ? lastGrade!.trueSeq.findIndex((s) => s.r === cell.r && s.c === cell.c) : -1);
-  const tappedIndex = (cell: Cell) => tapped.findIndex((s) => s.r === cell.r && s.c === cell.c);
+  const splash = phase === 'splash' ? `Level ${roundIdx + 1}` : null;
+  const lastTaskOfLevel = taskIdx === ROUNDS[roundIdx].tasks - 1 && roundIdx === ROUNDS.length - 1;
 
   return (
-    <div>
-      <TopBar
-        title="Grid Challenge" modeLabel={exam ? 'Exam · 12 minutes' : 'Practice'}
-        secondsLeft={exam ? remaining : undefined} totalSeconds={exam ? EXAM_SECONDS : undefined}
-        tally={tally} onHome={onHome}
-      />
-
-      {phase === 'tutorial' && (
-        <Tutorial
-          title="How Grid Challenge works"
-          cta={exam ? "I'm ready — start" : 'Start practice'}
-          onStart={() => { setResults([]); setRoundIdx(0); setTaskIdx(0); recordedRef.current = false; startTask(0); }}
+    <AonFrame
+      title="gridChallenge"
+      level={roundIdx + 1}
+      clock={clockText}
+      fraction={clockFraction}
+      splash={splash}
+      onExit={onHome}
+    >
+      <div className="flex flex-1 flex-col items-center px-4 pb-8 pt-3 sm:px-8">
+        <div
+          className="aon-panel relative w-full max-w-[980px]"
+          style={{ height: 'clamp(380px, 58vh, 540px)' }}
+          aria-label="Grid Challenge board"
         >
-          <p><strong>1. Memorise:</strong> a dot lights up one at a time. Say its position out loud — “row 3, column 1” — and picture the dots joining into <strong>one path</strong>.</p>
-          <p><strong>2. Distraction:</strong> after each dot, answer a quick Yes/No question (symmetry, rotation, or pattern maths). Answer fast and move on — dwelling wipes the sequence.</p>
-          <p><strong>3. Recall:</strong> tap the cells in the exact order they appeared. Tap the last dot again to undo. Submit before the timer ends.</p>
-          {exam ? (
-            <p><strong>12 minutes · 3 rounds · 9 tasks.</strong> Dots per sequence grow from 3 → 4 → 5. In the real test the first-timers' bar is “a little over half the dots” — beat it.</p>
+          {phase === 'distract' && distraction ? (
+            <div className="flex h-full flex-col px-4 py-4">
+              <DistractionPrompt d={distraction} />
+            </div>
           ) : (
             <>
-              <p>Practice is relaxed: longer encode time, no phase timers (unless you pick Exam pace), and after each task you'll see the true path drawn on the grid.</p>
-              <div className="flex flex-wrap gap-4 pt-1">
-                <label className="text-sm font-semibold">
-                  Dots per sequence
-                  <select value={practiceDots} onChange={(e) => setPracticeDots(Number(e.target.value))} className="mt-1 block rounded-lg border px-2 py-2" style={{ borderColor: 'var(--line)' }}>
-                    {[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} dots</option>)}
-                  </select>
-                </label>
-                <label className="text-sm font-semibold">
-                  Pace
-                  <select value={practiceSpeed} onChange={(e) => setPracticeSpeed(e.target.value as 'calm' | 'exam')} className="mt-1 block rounded-lg border px-2 py-2" style={{ borderColor: 'var(--line)' }}>
-                    <option value="calm">Calm (no phase timers)</option>
-                    <option value="exam">Exam pace (timed phases)</option>
-                  </select>
-                </label>
+              {phase === 'recall' && (
+                <div className="absolute inset-x-0 top-3 px-4 text-center text-[17px]" style={{ color: '#3e403d' }}>
+                  Where on the grid and in which order did the dots appear?
+                </div>
+              )}
+              <div className="absolute inset-x-0 bottom-3 top-[52px]">
+                {positions.map((p, i) => {
+                  const r = Math.floor(i / GRID_COLS);
+                  const c = i % GRID_COLS;
+                  const cell = { r, c };
+                  const isLit = lit?.r === r && lit?.c === c;
+                  const tIdx = tapped.findIndex((s) => s.r === r && s.c === c);
+                  const canTap = phase === 'recall';
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      disabled={!canTap}
+                      onClick={() => toggleTap(cell)}
+                      className={`aon-grid-dot${isLit ? ' is-lit' : ''}${tIdx >= 0 ? ' is-tapped' : ''}`}
+                      style={{
+                        left: `${p.x}%`,
+                        top: `${p.y}%`,
+                        width: 'clamp(24px, 4.4%, 40px)',
+                        aspectRatio: '1 / 1',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 'clamp(13px, 1.8vw, 17px)',
+                        fontWeight: 500,
+                      }}
+                      aria-label={`row ${r + 1} column ${c + 1}${tIdx >= 0 ? `, selected ${tIdx + 1}` : ''}`}
+                    >
+                      {tIdx >= 0 ? tIdx + 1 : ''}
+                    </button>
+                  );
+                })}
               </div>
             </>
           )}
-        </Tutorial>
-      )}
-
-      <main className="mx-auto w-full max-w-5xl px-4 pb-16 pt-6">
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <span className="chip !text-sm">Round {roundIdx + 1} / {ROUNDS.length}</span>
-          <span className="chip tnum !text-sm">Task {Math.min(taskNumber, totalTasks)} / {totalTasks}</span>
-          <span className="chip !text-sm">Dots to remember: <strong style={{ color: 'var(--fg)' }}>{sequence.length || dotsForRound(roundIdx)}</strong></span>
-          {phase === 'distract' && timed && <span className="chip tnum !text-sm" style={{ color: 'var(--warn)' }}>Answer in {distractSecs}s</span>}
-          {phase === 'recall' && timed && <span className="chip tnum !text-sm" style={{ color: 'var(--warn)' }}>Recall in {recallSecs}s</span>}
-          {phase === 'encode' && <span className="chip !text-sm" style={{ color: 'var(--good)' }}><Eye size={14} /> Watch &amp; name the dot</span>}
-          {phase === 'recall' && <span className="chip !text-sm" style={{ color: 'var(--fg)' }}>Tap in order: {tapped.length}/{sequence.length}</span>}
         </div>
 
-        <div className="flex flex-col items-center gap-5 lg:flex-row lg:items-start lg:justify-center">
-          {/* Grid board */}
-          <div className="board-panel w-full max-w-[480px] p-3 sm:p-4" aria-label="Grid Challenge dot board">
-            <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${GRID_SIZE}, minmax(0,1fr))` }}>
-              {Array.from({ length: GRID_SIZE }).map((_, r) =>
-                Array.from({ length: GRID_SIZE }).map((_, c) => {
-                  const cell = { r, c };
-                  const isLit = lit?.r === r && lit?.c === c;
-                  const tIdx = phase === 'recall' ? tappedIndex(cell) : -1;
-                  const pIdx = pathIndex(cell);
-                  return (
-                    <button
-                      key={`${r}-${c}`}
-                      type="button"
-                      disabled={phase !== 'recall'}
-                      onClick={() => toggleTap(cell)}
-                      aria-label={`row ${r + 1} column ${c + 1}${tIdx >= 0 ? `, selected ${tIdx + 1}` : ''}`}
-                      className="relative aspect-square rounded-xl transition-transform"
-                      style={{
-                        background: showPath && pIdx >= 0 ? 'var(--surface-2)' : 'var(--surface-2)',
-                        border: showPath && pIdx >= 0 ? '2px solid var(--warn)' : '1px solid var(--line)',
-                        cursor: phase === 'recall' ? 'pointer' : 'default',
-                      }}
-                    >
-                      {isLit && (
-                        <span className="pulse-dot absolute inset-[22%] rounded-full shadow-lg" style={{ background: 'radial-gradient(circle at 35% 30%, #fb7185, var(--accent) 65%)' }} />
-                      )}
-                      {phase === 'recall' && tIdx >= 0 && (
-                        <span className="pop-in absolute inset-[16%] flex items-center justify-center rounded-full text-base font-extrabold text-white sm:text-lg" style={{ background: 'var(--accent)' }}>
-                          {tIdx + 1}
-                        </span>
-                      )}
-                      {showPath && pIdx >= 0 && (
-                        <span className="absolute inset-[16%] flex items-center justify-center rounded-full text-base font-extrabold sm:text-lg" style={{ background: 'var(--warn)', color: '#1c1917' }}>
-                          {pIdx + 1}
-                        </span>
-                      )}
-                    </button>
-                  );
-                }),
-              )}
+        {phase === 'distract' && distraction && (
+          <YesNoButtons onAnswer={answerDistraction} />
+        )}
+
+        {phase === 'recall' && (
+          <div className="mt-4 flex flex-col items-center gap-2">
+            <button
+              type="button"
+              className="aon-btn min-w-[132px]"
+              onClick={submitRecall}
+              disabled={tapped.length === 0}
+            >
+              submit
+            </button>
+            <p className="text-xs" style={{ color: '#8b908c' }}>Tap the last dot again to undo it.</p>
+          </div>
+        )}
+
+        {phase === 'review' && exam && (
+          <div className="mt-4 text-sm" style={{ color: '#6c716d' }}>Task complete</div>
+        )}
+
+        {phase === 'review' && !exam && lastGrade && (
+          <div className="mt-4 flex w-full max-w-[980px] flex-col items-center gap-2">
+            <div className="text-[15px]" style={{ color: '#3e403d' }}>
+              {lastGrade.correct}/{lastGrade.total} dots correct · questions {lastGrade.distractCorrect}/{lastGrade.distractTotal}
             </div>
-            {phase === 'recall' && (
-              <div className="mt-3 flex items-center justify-between gap-2">
-                <span className="text-sm" style={{ color: 'var(--muted)' }}>Tap the last dot again to undo it.</span>
-                <button className="btn btn-primary !py-2" onClick={submitRecall} disabled={tapped.length === 0}>
-                  <Send size={16} /> Submit{timerHint(timed, recallSecs)}
-                </button>
-              </div>
-            )}
+            <div className="text-xs" style={{ color: '#6c716d' }}>
+              True order: {lastGrade.trueSeq.map((s, i) => `${i + 1}→r${s.r + 1}c${s.c + 1}`).join('  ')}
+            </div>
+            <div className="mt-1 flex gap-3">
+              <button type="button" className="aon-btn" onClick={nextTask}>
+                {lastTaskOfLevel ? 'see results' : 'next task'}
+              </button>
+              <button type="button" className="aon-btn aon-btn-alt" onClick={() => startTask(roundIdx)}>
+                retry
+              </button>
+            </div>
           </div>
-
-          {/* Side panel */}
-          <div className="flex w-full max-w-[480px] flex-col gap-4 lg:w-80">
-            {phase === 'encode' && (
-              <div className="paper pop-in p-5 text-center">
-                <Brain size={28} className="mx-auto mb-2" style={{ color: 'var(--accent)' }} />
-                <p className="font-bold" style={{ color: 'var(--ink)' }}>Memorise dot {dotIdx + 1} of {sequence.length}</p>
-                <p className="mt-1 text-sm" style={{ color: '#78716c' }}>Say it out loud: “row {lit ? lit.r + 1 : '–'}, column {lit ? lit.c + 1 : '–'}”. Then picture it joining the path.</p>
-              </div>
-            )}
-
-            {phase === 'distract' && distraction && (
-              <div className="paper pop-in p-5">
-                <div className="mb-2 text-center text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--accent)' }}>
-                  Distraction {dotIdx + 1}/{sequence.length}{timed ? ` · ${distractSecs}s` : ''}
-                </div>
-                <DistractionPrompt d={distraction} />
-                <YesNoButtons onAnswer={answerDistraction} />
-                <p className="mt-3 text-center text-xs" style={{ color: '#78716c' }}>Yes is on the left, No on the right — just like the real test. Don't dwell!</p>
-              </div>
-            )}
-
-            {phase === 'recall' && (
-              <div className="card p-5">
-                <p className="font-bold">Now tap the dots in order</p>
-                <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--muted)' }}>
-                  Replay the path in your head, then tap each cell. Numbers show your tap order so far.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {tapped.map((t, i) => (
-                    <span key={i} className="chip !text-xs" style={{ color: 'var(--fg)' }}>{i + 1}. r{t.r + 1}c{t.c + 1}</span>
-                  ))}
-                  {tapped.length === 0 && <span className="text-sm" style={{ color: 'var(--muted)' }}>Nothing tapped yet.</span>}
-                </div>
-              </div>
-            )}
-
-            {phase === 'review' && lastGrade && (
-              <div className="card pop-in p-5">
-                <p className="flex items-center gap-2 font-bold">
-                  <Check size={18} style={{ color: 'var(--good)' }} /> {lastGrade.correct}/{lastGrade.total} dots correct
-                </p>
-                <p className="mt-1 text-sm" style={{ color: 'var(--muted)' }}>
-                  Distractions: {lastGrade.distractCorrect}/{lastGrade.distractTotal} right.
-                </p>
-                {!exam && (
-                  <>
-                    <p className="mt-3 text-sm leading-relaxed" style={{ color: 'var(--muted)' }}>
-                      The amber numbers show the <strong style={{ color: 'var(--fg)' }}>true path</strong>: {lastGrade.trueSeq.map((s, i) => `${i + 1}→r${s.r + 1}c${s.c + 1}`).join('  ')}.
-                      Your taps: {lastGrade.tapped.length ? lastGrade.tapped.map((s, i) => `${i + 1}→r${s.r + 1}c${s.c + 1}`).join('  ') : 'none'}.
-                    </p>
-                    <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--muted)' }}>
-                      Coach tip: store the dots as one named route (“top-right, middle, bottom-left…”), not coordinates. Rehearse it silently during each distraction.
-                    </p>
-                  </>
-                )}
-                <button className="btn btn-primary mt-4 w-full" onClick={nextTask}>
-                  {roundIdx === ROUNDS.length - 1 && taskIdx === ROUNDS[roundIdx].tasks - 1 ? 'See results' : 'Next task'}
-                </button>
-                {!exam && (
-                  <button className="btn btn-ghost mt-2 w-full" onClick={() => startTask(roundIdx)}>
-                    <RotateCcw size={16} /> Retry this task
-                  </button>
-                )}
-              </div>
-            )}
-
-            {(phase === 'tutorial') && (
-              <div className="card p-5 text-sm leading-relaxed" style={{ color: 'var(--muted)' }}>
-                <p className="font-semibold" style={{ color: 'var(--fg)' }}>What this trains</p>
-                Working memory under interference — holding a sequence while your brain is busy with something else. That's the whole game.
-              </div>
-            )}
-          </div>
-        </div>
-      </main>
-    </div>
+        )}
+      </div>
+    </AonFrame>
   );
-}
-
-function timerHint(timed: boolean, secs: number) {
-  return timed ? ` (${secs}s)` : '';
 }

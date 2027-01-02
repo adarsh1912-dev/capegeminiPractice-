@@ -1,14 +1,14 @@
-import { Clock3, Flame, Grid3X3, History, Move, Play, Timer } from 'lucide-react';
+import { Bug, Clock3, Flame, Grid3X3, History, Move, Play, Timer } from 'lucide-react';
 import { bestFor, type Progress } from '../lib/storage';
 
-type Route = { screen: 'home' } | { screen: 'motion' | 'grid'; mode: 'exam' | 'practice'; key: number };
+type Route = { screen: 'home' } | { screen: 'motion' | 'grid' | 'debug'; mode: 'exam' | 'practice'; key: number };
 
 export default function Home({ progress, go }: { progress: Progress; go: (r: Route) => void }) {
   const days = progress.practiceDays.length;
   const latest = progress.history.slice(0, 6);
 
   const card = (
-    game: 'motion' | 'grid',
+    game: 'motion' | 'grid' | 'debug',
     title: string,
     mins: string,
     blurb: string,
@@ -43,14 +43,14 @@ export default function Home({ progress, go }: { progress: Progress; go: (r: Rou
   );
 
   return (
-    <main className="mx-auto w-full max-w-5xl px-4 pb-16 pt-10">
+    <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-10">
       <div className="mb-8 text-center">
         <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em]" style={{ color: 'var(--accent)' }}>
           Capgemini Exceller · Game-based assessment
         </p>
-        <h1 className="text-4xl font-black leading-tight sm:text-5xl">Motion &amp; Grid Challenge<br className="hidden sm:block" /> practice simulator</h1>
+        <h1 className="text-4xl font-black leading-tight sm:text-5xl">Motion, Grid &amp; Debugging<br className="hidden sm:block" /> practice simulator</h1>
         <p className="mx-auto mt-3 max-w-xl text-[15px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-          Rehearse the two timed games exactly as they run on test day — then drop into untimed practice with hints and worked solutions to fix what went wrong.
+          Rehearse the timed rounds exactly as they run on test day — then drop into untimed practice with hints and worked solutions to fix what went wrong.
         </p>
         {days > 0 && (
           <div className="mt-4 flex items-center justify-center gap-2">
@@ -59,7 +59,7 @@ export default function Home({ progress, go }: { progress: Progress; go: (r: Rou
         )}
       </div>
 
-      <div className="grid gap-5 md:grid-cols-2">
+      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         {card(
           'motion',
           'Motion Challenge',
@@ -74,13 +74,20 @@ export default function Home({ progress, go }: { progress: Progress; go: (r: Rou
           'Dots light up one at a time — memorise their order while answering quick symmetry / rotation questions in between. Then tap them back in sequence. First-timers recall just over half; beat that.',
           <Grid3X3 size={24} />,
         )}
+        {card(
+          'debug',
+          'Debugging Round',
+          'Exam · 20 minutes',
+          'Capgemini-style debugging assessment: 30 previously asked questions in C, C++ and Java. Fix the buggy program so every hidden test passes — your code is compiled and executed for real.',
+          <Bug size={24} />,
+        )}
       </div>
 
       <div className="card mt-6 p-5">
         <h3 className="mb-3 flex items-center gap-2 font-bold"><History size={18} style={{ color: 'var(--accent)' }} /> How to use this</h3>
         <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed" style={{ color: 'var(--muted)' }}>
-          <li><strong style={{ color: 'var(--fg)' }}>Learn in Practice</strong> — untimed, with Undo + Hint (Motion) and true-path reveal (Grid).</li>
-          <li><strong style={{ color: 'var(--fg)' }}>Rehearse in Exam</strong> — real clocks (6 min / 12 min), adaptive difficulty, no hints, no undo.</li>
+          <li><strong style={{ color: 'var(--fg)' }}>Learn in Practice</strong> — untimed, with Undo + Hint (Motion), true-path reveal (Grid), and line hints + explanations (Debugging).</li>
+          <li><strong style={{ color: 'var(--fg)' }}>Rehearse in Exam</strong> — real clocks (6 / 12 / 20 min), adaptive difficulty, no hints, no undo.</li>
           <li><strong style={{ color: 'var(--fg)' }}>Track progress</strong> — your best scores and last sessions are saved in this browser.</li>
         </ol>
       </div>

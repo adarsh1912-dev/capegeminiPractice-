@@ -4,10 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently -n vite,runner -c cyan,magenta \"vite --host 127.0.0.1 --port 5173\" \"node runner-server.mjs\"",
+    "dev:vite": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "runner": "node runner-server.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.98.0",
@@ -21,6 +23,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "autoprefixer": "^10.7.1",
+    "concurrently": "^10.1.0",
     "oxlint": "^1.98.0",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",

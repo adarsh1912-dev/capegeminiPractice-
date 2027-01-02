@@ -16,7 +16,7 @@ export const DELTA: Record<Dir, Cell> = {
 export interface Slide { pieceId: string; dir: Dir; from: Cell; to: Cell }
 export interface Solution { moves: number; slides: Slide[] }
 
-const key = (r: number, c: number) => `${r},${c}`;
+const DIR_INDEX: Record<Dir, number> = { up: 0, down: 1, left: 2, right: 3 };
 
 export function pieceCells(p: { r: number; c: number; w?: number; h?: number }): Cell[] {
   const w = p.w ?? 1, h = p.h ?? 1;
@@ -25,40 +25,77 @@ export function pieceCells(p: { r: number; c: number; w?: number; h?: number }):
   return out;
 }
 
-function occupiedMap(state: BoardState, ignoreId: string | null): Set<string> {
-  const s = new Set<string>();
-  for (const rock of state.rocks) s.add(key(rock.r, rock.c));
+/* ---------------- fast occupancy helpers ---------------- */
+
+let occScratch = new Uint8Array(128);
+
+function fillOcc(state: BoardState, ignoreId: string | null): Uint8Array {
+  const { rows, cols } = state;
+  const n = rows * cols;
+  if (occScratch.length < n) occScratch = new Uint8Array(n);
+  const occ = occScratch;
+  occ.fill(0, 0, n);
+  for (const rock of state.rocks) occ[rock.r * cols + rock.c] = 1;
   for (const b of state.blocks) {
     if (b.id === ignoreId) continue;
-    for (const cell of pieceCells(b)) s.add(key(cell.r, cell.c));
+    for (let r = b.r; r < b.r + b.h; r++) {
+      const base = r * cols;
+      for (let c = b.c; c < b.c + b.w; c++) occ[base + c] = 1;
+    }
   }
-  if (ignoreId !== 'ball') s.add(key(state.ball.r, state.ball.c));
+  if (ignoreId !== 'ball') occ[state.ball.r * cols + state.ball.c] = 1;
+  return occ;
+}
+
+function maxStepsIndexed(occ: Uint8Array, rows: number, cols: number, r: number, c: number, w: number, h: number, d: number): number {
+  let s = 0;
+  if (d === 0) {
+    while (r - s - 1 >= 0) {
+      const base = (r - s - 1) * cols;
+      let blocked = false;
+      for (let cc = c; cc < c + w; cc++) { if (occ[base + cc]) { blocked = true; break; } }
+      if (blocked) break;
+      s++;
+    }
+  } else if (d === 1) {
+    while (r + h + s < rows) {
+      const base = (r + h + s) * cols;
+      let blocked = false;
+      for (let cc = c; cc < c + w; cc++) { if (occ[base + cc]) { blocked = true; break; } }
+      if (blocked) break;
+      s++;
+    }
+  } else if (d === 2) {
+    while (c - s - 1 >= 0) {
+      const col = c - s - 1;
+      let blocked = false;
+      for (let rr = r; rr < r + h; rr++) { if (occ[rr * cols + col]) { blocked = true; break; } }
+      if (blocked) break;
+      s++;
+    }
+  } else {
+    while (c + w + s < cols) {
+      const col = c + w + s;
+      let blocked = false;
+      for (let rr = r; rr < r + h; rr++) { if (occ[rr * cols + col]) { blocked = true; break; } }
+      if (blocked) break;
+      s++;
+    }
+  }
   return s;
 }
 
 /** Max steps a piece can slide in a direction (0 if immediately blocked). Ball may stop on hole. */
 export function maxSteps(state: BoardState, pieceId: string, dir: Dir): number {
-  const d = DELTA[dir];
-  let piece: { r: number; c: number; w?: number; h?: number };
-  if (pieceId === 'ball') piece = state.ball;
-  else {
-    const b = state.blocks.find((x) => x.id === pieceId);
-    if (!b) return 0;
-    piece = b;
+  const d = DIR_INDEX[dir];
+  if (pieceId === 'ball') {
+    const occ = fillOcc(state, 'ball');
+    return maxStepsIndexed(occ, state.rows, state.cols, state.ball.r, state.ball.c, 1, 1, d);
   }
-  const occ = occupiedMap(state, pieceId);
-  const cells = pieceCells(piece);
-  let steps = 0;
-  for (;;) {
-    const next = cells.map((cell) => ({ r: cell.r + d.r * (steps + 1), c: cell.c + d.c * (steps + 1) }));
-    const blocked = next.some(
-      (cell) => cell.r < 0 || cell.c < 0 || cell.r >= state.rows || cell.c >= state.cols || occ.has(key(cell.r, cell.c)),
-    );
-    if (blocked) break;
-    steps++;
-    if (steps > Math.max(state.rows, state.cols)) break;
-  }
-  return steps;
+  const b = state.blocks.find((x) => x.id === pieceId);
+  if (!b) return 0;
+  const occ = fillOcc(state, pieceId);
+  return maxStepsIndexed(occ, state.rows, state.cols, b.r, b.c, b.w, b.h, d);
 }
 
 export function applySlide(state: BoardState, pieceId: string, dir: Dir, steps: number): BoardState {
@@ -78,107 +115,240 @@ export function isSolved(state: BoardState): boolean {
   return state.ball.r === state.hole.r && state.ball.c === state.hole.c;
 }
 
-function stateKey(state: BoardState): string {
-  let k = `${state.ball.r}.${state.ball.c}`;
-  for (const b of state.blocks) k += `|${b.r}.${b.c}`;
-  return k;
-}
+/* ---------------- solver ---------------- */
 
-/** Ball-alone slide distance to the hole with only rocks as obstacles.
- *  Removing movable blocks can only shorten the ball's route, so this is admissible. */
-function ballHeuristicTable(state: BoardState): number[][] {
-  const dist: number[][] = Array.from({ length: state.rows }, () => Array(state.cols).fill(Infinity));
-  const rockSet = new Set(state.rocks.map((r) => key(r.r, r.c)));
-  const q: Cell[] = [state.hole];
-  dist[state.hole.r][state.hole.c] = 0;
-  while (q.length) {
-    const cur = q.shift()!;
-    const d = dist[cur.r][cur.c];
-    for (const dir of DIRS) {
-      const dd = DELTA[dir];
-      let r = cur.r, c = cur.c;
+/** Min number of straight slides for the ball alone (only rocks are obstacles).
+ *  Removing movable blocks can only shorten the ball's route, so this is admissible
+ *  and consistent. Unreachable cells are -1. */
+function ballDistanceField(state: BoardState): Int16Array {
+  const { rows, cols } = state;
+  const n = rows * cols;
+  const dist = new Int16Array(n).fill(-1);
+  const rock = new Uint8Array(n);
+  for (const r of state.rocks) rock[r.r * cols + r.c] = 1;
+  const holeIdx = state.hole.r * cols + state.hole.c;
+  dist[holeIdx] = 0;
+  const queue = new Int32Array(n);
+  let head = 0, tail = 0;
+  queue[tail++] = holeIdx;
+  while (head < tail) {
+    const cur = queue[head++];
+    const cr = Math.floor(cur / cols);
+    const cc = cur - cr * cols;
+    const nd = dist[cur] + 1;
+    for (let d = 0; d < 4; d++) {
+      let r = cr, c = cc;
       for (;;) {
-        r -= dd.r; c -= dd.c; // cells that can slide INTO cur from the opposite side
-        if (r < 0 || c < 0 || r >= state.rows || c >= state.cols || rockSet.has(key(r, c))) break;
-        if (dist[r][c] === Infinity) { dist[r][c] = d + 1; q.push({ r, c }); }
+        if (d === 0) r--; else if (d === 1) r++; else if (d === 2) c--; else c++;
+        if (r < 0 || c < 0 || r >= rows || c >= cols) break;
+        const idx = r * cols + c;
+        if (rock[idx]) break;
+        if (dist[idx] === -1) { dist[idx] = nd; queue[tail++] = idx; }
       }
     }
   }
   return dist;
 }
 
-interface HeapItem { f: number; state: BoardState; k: string }
-function heapPush(heap: HeapItem[], item: HeapItem) {
-  heap.push(item);
-  let i = heap.length - 1;
-  while (i > 0) {
-    const p = (i - 1) >> 1;
-    if (heap[p].f <= heap[i].f) break;
-    [heap[p], heap[i]] = [heap[i], heap[p]];
-    i = p;
-  }
-}
-function heapPop(heap: HeapItem[]): HeapItem | undefined {
-  const top = heap[0];
-  const last = heap.pop()!;
-  if (heap.length) {
-    heap[0] = last;
-    let i = 0;
-    for (;;) {
-      const l = 2 * i + 1, r = l + 1;
-      let m = i;
-      if (l < heap.length && heap[l].f < heap[m].f) m = l;
-      if (r < heap.length && heap[r].f < heap[m].f) m = r;
-      if (m === i) break;
-      [heap[m], heap[i]] = [heap[i], heap[m]];
-      i = m;
-    }
-  }
-  return top;
+interface SolveOutcome {
+  solution: Solution | null;
+  reason: 'solved' | 'infeasible' | 'budget';
 }
 
-/** A* over slides (optimal). Returns optimal solution or null (respecting a node budget). */
-export function solveBoard(start: BoardState, maxNodes = 250000): Solution | null {
-  if (isSolved(start)) return { moves: 0, slides: [] };
-  const hTable = ballHeuristicTable(start);
-  const h = (s: BoardState) => { const v = hTable[s.ball.r][s.ball.c]; return v === Infinity ? 0 : v; };
-  if (h(start) === 0 && !isSolved(start) && hTable[start.ball.r][start.ball.c] === Infinity) return null;
-  const pieceIds = ['ball', ...start.blocks.map((b) => b.id)];
-  const came = new Map<string, { parent: string; slide: Slide | null; g: number }>();
-  const startKey = stateKey(start);
-  came.set(startKey, { parent: '', slide: null, g: 0 });
-  const heap: HeapItem[] = [{ f: h(start), state: start, k: startKey }];
-  const gScore = new Map<string, number>([[startKey, 0]]);
-  let nodes = 0;
-  while (heap.length) {
-    const { state, k: sk } = heapPop(heap)!;
-    const g = gScore.get(sk) ?? 0;
-    if (isSolved(state)) {
-      const slides: Slide[] = [];
-      let cur = sk;
-      while (came.get(cur)?.parent) { slides.unshift(came.get(cur)!.slide!); cur = came.get(cur)!.parent; }
-      return { moves: slides.length, slides };
+/** A* over slides with compact numeric states. `maxCost` bounds the total solution
+ *  length searched (Infinity for exact optimal). */
+function solveCore(start: BoardState, maxNodes: number, maxCost: number): SolveOutcome {
+  const { rows, cols } = start;
+  const n = rows * cols;
+  const holePos = start.hole.r * cols + start.hole.c;
+
+  const pieceIds: string[] = ['ball'];
+  const pieceW: number[] = [1];
+  const pieceH: number[] = [1];
+  for (const b of start.blocks) { pieceIds.push(b.id); pieceW.push(b.w); pieceH.push(b.h); }
+  const P = pieceIds.length;
+
+  // Position of each piece packed 6 bits at a time (grids up to 8x8).
+  const weights: number[] = [1];
+  for (let i = 1; i < P; i++) weights.push(weights[i - 1] * 64);
+
+  const startPos = new Int32Array(P);
+  startPos[0] = start.ball.r * cols + start.ball.c;
+  for (let i = 0; i < start.blocks.length; i++) startPos[i + 1] = start.blocks[i].r * cols + start.blocks[i].c;
+  let startKey = 0;
+  for (let i = 0; i < P; i++) startKey += startPos[i] * weights[i];
+
+  if (startPos[0] === holePos) return { solution: { moves: 0, slides: [] }, reason: 'solved' };
+
+  const hField = ballDistanceField(start);
+  if (hField[startPos[0]] < 0) return { solution: null, reason: 'infeasible' };
+
+  const hF: number[] = [];
+  const hG: number[] = [];
+  const hK: number[] = [];
+
+  const push = (f: number, g: number, k: number) => {
+    let i = hF.length;
+    hF.push(f); hG.push(g); hK.push(k);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      const pf = hF[p], pg = hG[p];
+      if (pf < f || (pf === f && pg >= g)) break;
+      hF[i] = pf; hG[i] = pg; hK[i] = hK[p];
+      i = p;
     }
-    if (++nodes > maxNodes) return null;
-    for (const pid of pieceIds) {
-      for (const dir of DIRS) {
-        const max = maxSteps(state, pid, dir);
-        if (max === 0) continue;
-        const from = pid === 'ball' ? state.ball : (() => { const b = state.blocks.find((x) => x.id === pid)!; return { r: b.r, c: b.c }; })();
-        for (let s = 1; s <= max; s++) {
-          const ns = applySlide(state, pid, dir, s);
-          const nk = stateKey(ns);
-          const ng = g + 1;
-          if ((gScore.get(nk) ?? Infinity) <= ng) continue;
-          gScore.set(nk, ng);
-          const slide: Slide = { pieceId: pid, dir, from: { ...from }, to: pid === 'ball' ? { ...ns.ball } : { r: ns.blocks.find((x) => x.id === pid)!.r, c: ns.blocks.find((x) => x.id === pid)!.c } };
-          came.set(nk, { parent: sk, slide, g: ng });
-          heapPush(heap, { f: ng + h(ns), state: ns, k: nk });
+    hF[i] = f; hG[i] = g; hK[i] = k;
+  };
+
+  let outG = 0, outK = 0;
+  const pop = (): boolean => {
+    const len = hF.length;
+    if (len === 0) return false;
+    outG = hG[0]; outK = hK[0];
+    const lastF = hF.pop()!, lastG = hG.pop()!, lastK = hK.pop()!;
+    const newLen = len - 1;
+    if (newLen > 0) {
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1;
+        if (l >= newLen) break;
+        let m = l;
+        const r = l + 1;
+        if (r < newLen) {
+          const af = hF[r], ag = hG[r], bf = hF[l], bg = hG[l];
+          if (af < bf || (af === bf && ag > bg)) m = r;
+        }
+        const mf = hF[m], mg = hG[m];
+        if (!(mf < lastF || (mf === lastF && mg > lastG))) break;
+        hF[i] = mf; hG[i] = mg; hK[i] = hK[m];
+        i = m;
+      }
+      hF[i] = lastF; hG[i] = lastG; hK[i] = lastK;
+    }
+    return true;
+  };
+
+  // value = (moveInfo << 8) | g
+  const infoMap = new Map<number, number>();
+  const pos = new Int32Array(P);
+  const occ = new Uint8Array(n);
+  const deltas = [-cols, cols, -1, 1];
+
+  infoMap.set(startKey, 0);
+  push(hField[startPos[0]], 0, startKey);
+
+  let nodes = 0;
+  while (pop()) {
+    const g = outG, key = outK;
+    const packed = infoMap.get(key);
+    if (packed === undefined || (packed & 255) !== g) continue; // stale entry
+    let t = key;
+    for (let i = 0; i < P; i++) {
+      pos[i] = t % 64;
+      t = Math.floor(t / 64);
+    }
+    if (pos[0] === holePos) {
+      const slides: Slide[] = [];
+      let cur = key;
+      while (cur !== startKey) {
+        const info = infoMap.get(cur)! >>> 8;
+        const to = info & 255;
+        const from = (info >>> 8) & 255;
+        const d = (info >>> 16) & 3;
+        const pidx = info >>> 18;
+        slides.push({
+          pieceId: pieceIds[pidx],
+          dir: DIRS[d],
+          from: { r: Math.floor(from / cols), c: from % cols },
+          to: { r: Math.floor(to / cols), c: to % cols },
+        });
+        cur = cur + (from - to) * weights[pidx];
+      }
+      slides.reverse();
+      return { solution: { moves: slides.length, slides }, reason: 'solved' };
+    }
+    if (++nodes > maxNodes) return { solution: null, reason: 'budget' };
+
+    occ.fill(0);
+    for (const rock of start.rocks) occ[rock.r * cols + rock.c] = 1;
+    for (let i = 0; i < P; i++) {
+      const p = pos[i];
+      const r = Math.floor(p / cols);
+      const c = p - r * cols;
+      const w = pieceW[i], hh = pieceH[i];
+      for (let rr = r; rr < r + hh; rr++) {
+        const base = rr * cols;
+        for (let cc = c; cc < c + w; cc++) occ[base + cc] = 1;
+      }
+    }
+
+    for (let i = 0; i < P; i++) {
+      const p = pos[i];
+      const r = Math.floor(p / cols);
+      const c = p - r * cols;
+      const w = pieceW[i], hh = pieceH[i];
+      const ng = g + 1;
+      for (let d = 0; d < 4; d++) {
+        let maxS = 0;
+        if (d === 0) {
+          while (r - maxS - 1 >= 0) {
+            const base = (r - maxS - 1) * cols;
+            let blocked = false;
+            for (let cc = c; cc < c + w; cc++) { if (occ[base + cc]) { blocked = true; break; } }
+            if (blocked) break;
+            maxS++;
+          }
+        } else if (d === 1) {
+          while (r + hh + maxS < rows) {
+            const base = (r + hh + maxS) * cols;
+            let blocked = false;
+            for (let cc = c; cc < c + w; cc++) { if (occ[base + cc]) { blocked = true; break; } }
+            if (blocked) break;
+            maxS++;
+          }
+        } else if (d === 2) {
+          while (c - maxS - 1 >= 0) {
+            const col = c - maxS - 1;
+            let blocked = false;
+            for (let rr = r; rr < r + hh; rr++) { if (occ[rr * cols + col]) { blocked = true; break; } }
+            if (blocked) break;
+            maxS++;
+          }
+        } else {
+          while (c + w + maxS < cols) {
+            const col = c + w + maxS;
+            let blocked = false;
+            for (let rr = r; rr < r + hh; rr++) { if (occ[rr * cols + col]) { blocked = true; break; } }
+            if (blocked) break;
+            maxS++;
+          }
+        }
+        if (maxS === 0) continue;
+        const delta = deltas[d];
+        const weight = weights[i];
+        const infoBase = ((i * 4 + d) * 256 + p) * 256;
+        for (let s = 1; s <= maxS; s++) {
+          const newPos = p + delta * s;
+          const nk = key + (newPos - p) * weight;
+          const prev = infoMap.get(nk);
+          if (prev !== undefined && (prev & 255) <= ng) continue;
+          const ballPos = i === 0 ? newPos : pos[0];
+          const hv = hField[ballPos];
+          if (hv < 0) continue;
+          const nf = ng + hv;
+          if (nf > maxCost) continue;
+          infoMap.set(nk, (((infoBase + newPos) << 8) | ng) >>> 0);
+          push(nf, ng, nk);
         }
       }
     }
   }
-  return null;
+  return { solution: null, reason: 'infeasible' };
+}
+
+/** A* over slides (optimal). Returns optimal solution or null (respecting a node budget). */
+export function solveBoard(start: BoardState, maxNodes = 250000): Solution | null {
+  return solveCore(start, maxNodes, Infinity).solution;
 }
 
 /* ---------------- Generator ---------------- */
@@ -197,160 +367,140 @@ export const TIERS: TierSpec[] = [
   { rows: 6, cols: 7, blocks: 6, dominoes: 2, rocks: 3, minOpt: 7, maxOpt: 11 },
 ];
 
+const key = (r: number, c: number) => r + ',' + c;
 function randInt(n: number) { return Math.floor(Math.random() * n); }
+function shuffle<T>(arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = randInt(i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
 
-function randomPlacement(tier: TierSpec): BoardState | null {
-  const taken = new Set<string>();
-  const place = (w: number, h: number): Cell | null => {
-    for (let tries = 0; tries < 60; tries++) {
-      const r = randInt(tier.rows - h + 1);
-      const c = randInt(tier.cols - w + 1);
-      const cells = pieceCells({ r, c, w, h });
-      if (cells.some((cell) => taken.has(key(cell.r, cell.c)))) continue;
-      cells.forEach((cell) => taken.add(key(cell.r, cell.c)));
-      return { r, c };
+interface MazeCfg { walls: number; gapMode: 'ends' | 'random'; blockBias: number }
+
+const TIER_CFGS: MazeCfg[][] = [
+  [{ walls: 1, gapMode: 'ends', blockBias: 0.5 }],
+  [{ walls: 1, gapMode: 'ends', blockBias: 0.5 }, { walls: 1, gapMode: 'random', blockBias: 0.5 }],
+  [{ walls: 1, gapMode: 'random', blockBias: 0.5 }],
+  [{ walls: 1, gapMode: 'random', blockBias: 0.5 }, { walls: 2, gapMode: 'random', blockBias: 0.5 }],
+  [{ walls: 1, gapMode: 'random', blockBias: 0.5 }, { walls: 2, gapMode: 'random', blockBias: 0.5 }],
+  [{ walls: 2, gapMode: 'random', blockBias: 0.5 }, { walls: 2, gapMode: 'random', blockBias: 0.5 }, { walls: 1, gapMode: 'random', blockBias: 0.5 }],
+];
+
+function pickWallRows(rows: number, walls: number): number[] {
+  if (walls <= 0) return [];
+  const candidates: number[] = [];
+  for (let r = 1; r <= rows - 2; r++) candidates.push(r);
+  if (walls === 1) return [candidates[randInt(candidates.length)]];
+  // two walls, keeping at least one free row between them
+  const pairs: number[][] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    for (let j = i + 1; j < candidates.length; j++) {
+      if (candidates[j] - candidates[i] >= 2) pairs.push([candidates[i], candidates[j]]);
     }
-    return null;
-  };
-  const ballC = place(1, 1); if (!ballC) return null;
-  const holeC = place(1, 1); if (!holeC) return null;
+  }
+  if (!pairs.length) return [candidates[0]];
+  return pairs[randInt(pairs.length)];
+}
+
+function mazeBoard(tierIdx: number, cfg: MazeCfg): BoardState | null {
+  const tier = TIERS[tierIdx];
+  const { rows, cols } = tier;
+  const taken = new Set<string>();
+  const rocks: Cell[] = [];
+  const gaps: Cell[] = [];
+
+  const wallRows = pickWallRows(rows, cfg.walls);
+  wallRows.forEach((wr, i) => {
+    const gapC = cfg.gapMode === 'ends' ? (i % 2 === 0 ? cols - 1 : 0) : randInt(cols);
+    gaps.push({ r: wr, c: gapC });
+    for (let c = 0; c < cols; c++) {
+      if (c === gapC) continue;
+      rocks.push({ r: wr, c });
+      taken.add(key(wr, c));
+    }
+  });
+
+  const corners: Cell[] = shuffle([
+    { r: 0, c: 0 }, { r: 0, c: cols - 1 }, { r: rows - 1, c: 0 }, { r: rows - 1, c: cols - 1 },
+  ]);
+  const ball = corners[0];
+  const hole = corners[1];
+  taken.add(key(ball.r, ball.c));
+  taken.add(key(hole.r, hole.c));
+
+  const gapCells = gaps.filter((g) => !taken.has(key(g.r, g.c)));
   const blocks: Block[] = [];
   for (let i = 0; i < tier.blocks; i++) {
     const isDomino = i < tier.dominoes;
     const horiz = Math.random() < 0.5;
     const w = isDomino && horiz ? 2 : 1;
     const h = isDomino && !horiz ? 2 : 1;
-    const pos = place(w, h);
-    if (!pos) return null;
-    blocks.push({ id: `b${i}`, r: pos.r, c: pos.c, w, h });
-  }
-  const rocks: Cell[] = [];
-  for (let i = 0; i < tier.rocks; i++) {
-    const pos = place(1, 1);
-    if (!pos) return null;
-    rocks.push(pos);
-  }
-  return { rows: tier.rows, cols: tier.cols, ball: ballC, hole: holeC, blocks, rocks };
-}
-
-export interface GeneratedBoard { board: BoardState; optimal: number; solution: Slide[] }
-
-/** Scramble from a solved board by random slides (reversible, hence solvable).
- *  Reversing the scramble and re-solving with A* gives a guaranteed-optimal certificate. */
-function scrambledBoard(tier: TierSpec, scrambleMoves: number): BoardState | null {
-  const base = randomPlacement(tier);
-  if (!base) return null;
-  let state: BoardState = { ...base, ball: { ...base.hole } };
-  const pieceIds = ['ball', ...state.blocks.map((b) => b.id)];
-  let prevKey = stateKey(state);
-  for (let i = 0; i < scrambleMoves * 4; i++) {
-    // walk until we've taken scrambleMoves non-backtracking slides
-    let moved = false;
-    for (let tries = 0; tries < 12 && !moved; tries++) {
-      const pid = pieceIds[randInt(pieceIds.length)];
-      const dir = DIRS[randInt(DIRS.length)];
-      const max = maxSteps(state, pid, dir);
-      if (max === 0) continue;
-      const s = 1 + randInt(max);
-      const ns = applySlide(state, pid, dir, s);
-      if (stateKey(ns) === prevKey) continue;
-      prevKey = stateKey(state);
-      state = ns;
-      moved = true;
-    }
-    if (!moved) break;
-  }
-  return state;
-}
-
-/** Serpentine construction for hard tiers: rock divider rows with one gap each,
- *  gaps alternating ends, movable blocks parked in some gaps. The ball is forced
- *  along a winding route, so the optimal slide count is genuinely high.
- *  A* verification decides acceptance, so a bad draw is simply rejected. */
-function mazeBoard(tier: TierSpec): BoardState | null {
-  const { rows, cols } = tier;
-  const taken = new Set<string>();
-  const rocks: Cell[] = [];
-  const gaps: Cell[] = [];
-  const dividerRows: number[] = [];
-  for (let r = 1; r < rows - 1; r += 2) dividerRows.push(r);
-  dividerRows.forEach((r, i) => {
-    const endAlternating = i % 2 === 0 ? cols - 1 : 0;
-    const gapC = Math.random() < 0.65 ? endAlternating : randInt(cols);
-    gaps.push({ r, c: gapC });
-    for (let c = 0; c < cols; c++) {
-      if (c === gapC) continue;
-      rocks.push({ r, c });
-      taken.add(key(r, c));
-    }
-  });
-  const freeCell = (): Cell | null => {
-    for (let tries = 0; tries < 80; tries++) {
-      const r = randInt(rows), c = randInt(cols);
-      if (taken.has(key(r, c))) continue;
-      taken.add(key(r, c));
-      return { r, c };
-    }
-    return null;
-  };
-  const ball = freeCell(); if (!ball) return null;
-  const hole = freeCell(); if (!hole) return null;
-  const blocks: Block[] = [];
-  // park blocks in gaps first (each costs a move to clear), then fill randomly
-  const gapOrder = [...gaps].sort(() => Math.random() - 0.5);
-  for (let i = 0; i < tier.blocks; i++) {
-    let pos: Cell | null = null;
-    if (i < gapOrder.length && Math.random() < 0.85) {
-      const g = gapOrder[i];
-      if (!taken.has(key(g.r, g.c))) { pos = g; taken.add(key(g.r, g.c)); }
-    }
-    if (!pos) {
-      const isDomino = i < tier.dominoes;
-      const horiz = Math.random() < 0.5;
-      const w = isDomino && horiz ? 2 : 1;
-      const h = isDomino && !horiz ? 2 : 1;
-      for (let tries = 0; tries < 40 && !pos; tries++) {
-        const r = randInt(rows - h + 1), c = randInt(cols - w + 1);
-        const cells = pieceCells({ r, c, w, h });
-        if (cells.some((x) => taken.has(key(x.r, x.c)))) continue;
+    let placed = false;
+    if (gapCells.length && Math.random() < cfg.blockBias) {
+      const g = gapCells[randInt(gapCells.length)];
+      const cells = pieceCells({ r: g.r, c: g.c, w, h });
+      const fits = cells.every((x) => x.r >= 0 && x.c >= 0 && x.r < rows && x.c < cols && !taken.has(key(x.r, x.c)));
+      if (fits) {
         cells.forEach((x) => taken.add(key(x.r, x.c)));
-        pos = { r, c };
-        blocks.push({ id: `b${i}`, r, c, w, h });
+        blocks.push({ id: `b${i}`, r: g.r, c: g.c, w, h });
+        placed = true;
       }
-      if (!pos) continue;
-      continue;
     }
-    blocks.push({ id: `b${i}`, r: pos.r, c: pos.c, w: 1, h: 1 });
+    for (let tries = 0; tries < 80 && !placed; tries++) {
+      const r = randInt(rows - h + 1), c = randInt(cols - w + 1);
+      const cells = pieceCells({ r, c, w, h });
+      if (cells.some((x) => taken.has(key(x.r, x.c)))) continue;
+      cells.forEach((x) => taken.add(key(x.r, x.c)));
+      blocks.push({ id: `b${i}`, r, c, w, h });
+      placed = true;
+    }
+    if (!placed) return null;
   }
   return { rows, cols, ball, hole, blocks, rocks };
 }
 
-export function generateBoard(tierIndex: number): GeneratedBoard {
-  const tier = TIERS[Math.max(0, Math.min(TIERS.length - 1, tierIndex))];
-  const candidates: GeneratedBoard[] = [];
-  const attempts = tierIndex >= 3 ? 140 : 90;
+export interface GeneratedBoard { board: BoardState; optimal: number; solution: Slide[] }
+
+function tryGenerateTier(tierIdx: number): GeneratedBoard | null {
+  const tier = TIERS[tierIdx];
+  const cfgs = TIER_CFGS[tierIdx];
+  const attempts = tierIdx >= 4 ? 40 : 50;
+  const nodeBudget = tierIdx === 5 ? 12000 : tierIdx === 4 ? 8000 : 40000;
+  let bestAbove: GeneratedBoard | null = null;
+
   for (let attempt = 0; attempt < attempts; attempt++) {
-    let board: BoardState | null;
-    if (tierIndex >= 3 && attempt % 3 === 2) board = mazeBoard(tier);
-    else if (attempt % 2 === 0) board = scrambledBoard(tier, tier.maxOpt + 4);
-    else board = randomPlacement(tier);
-    if (!board) continue;
-    if (isSolved(board)) continue;
-    const sol = solveBoard(board, 220000);
-    if (!sol) continue;
-    if (sol.moves >= tier.minOpt && sol.moves <= tier.maxOpt) {
-      return { board, optimal: sol.moves, solution: sol.slides };
+    const cfg = cfgs[attempt % cfgs.length];
+    const board = mazeBoard(tierIdx, cfg);
+    if (!board || isSolved(board)) continue;
+
+    // Bounded search: only cares about solutions within the tier band.
+    const out = solveCore(board, nodeBudget, tier.maxOpt);
+    if (out.solution) {
+      if (out.solution.moves >= tier.minOpt) {
+        return { board, optimal: out.solution.moves, solution: out.solution.slides };
+      }
+      continue;
     }
-    // keep the closest above-band board as a fallback (never below the band)
-    if (sol.moves > tier.maxOpt) candidates.push({ board, optimal: sol.moves, solution: sol.slides });
+    // Probe for an above-band fallback only near the end of the attempt budget.
+    if (out.reason === 'infeasible' && !bestAbove && attempt >= attempts - 5) {
+      const relaxed = solveCore(board, nodeBudget, tier.maxOpt + 3);
+      if (relaxed.solution && relaxed.solution.moves > tier.maxOpt) {
+        bestAbove = { board, optimal: relaxed.solution.moves, solution: relaxed.solution.slides };
+      }
+    }
   }
-  if (candidates.length) {
-    candidates.sort((a, b) => a.optimal - b.optimal);
-    // prefer a board only slightly above the band; else accept the least-hard
-    return candidates[0];
+  return bestAbove;
+}
+
+export function generateBoard(tierIndex: number): GeneratedBoard {
+  const clamped = Math.max(0, Math.min(TIERS.length - 1, tierIndex));
+  for (let t = clamped; t >= 0; t--) {
+    const result = tryGenerateTier(t);
+    if (result) return result;
   }
-  if (tierIndex > 0) return generateBoard(tierIndex - 1);
-  throw new Error('Could not generate board');
+  return { board: SEED_BOARD, optimal: 3, solution: solveBoard(SEED_BOARD)?.slides ?? [] };
 }
 
 /** Known textbook seed board: optimal is exactly 3 (ball down, right, up). */

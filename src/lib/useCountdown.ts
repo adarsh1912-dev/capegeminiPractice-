@@ -1,23 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 
-/** Countdown in whole seconds; calls onExpire once when it hits 0. Pausable. */
+/** Countdown in whole seconds; calls onExpire once when it hits 0. Pausable.
+ *  Restarts from totalSeconds whenever it enters the running state. */
 export function useCountdown(totalSeconds: number, running: boolean, onExpire?: () => void) {
   const [remaining, setRemaining] = useState(totalSeconds);
-  const expiredRef = useRef(false);
   const cbRef = useRef(onExpire);
   cbRef.current = onExpire;
 
-  useEffect(() => { setRemaining(totalSeconds); expiredRef.current = false; }, [totalSeconds]);
-
   useEffect(() => {
     if (!running) return;
-    if (remaining <= 0) {
-      if (!expiredRef.current) { expiredRef.current = true; cbRef.current?.(); }
+    let left = Math.max(0, totalSeconds);
+    let expired = false;
+    setRemaining(left);
+    if (left <= 0) {
+      if (!expired) { expired = true; cbRef.current?.(); }
       return;
     }
-    const id = window.setTimeout(() => setRemaining((r) => Math.max(0, r - 1)), 1000);
-    return () => window.clearTimeout(id);
-  }, [remaining, running]);
+    const expire = () => {
+      setRemaining(0);
+      if (!expired) { expired = true; cbRef.current?.(); }
+    };
+    const id = window.setInterval(() => {
+      left -= 1;
+      setRemaining(Math.max(0, left));
+      if (left <= 0) {
+        window.clearInterval(id);
+        expire();
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [running, totalSeconds]);
 
   return remaining;
 }
