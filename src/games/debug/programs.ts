@@ -4,6 +4,7 @@ import { JAVA_QUESTIONS } from './programs-java';
 import { EXTRA_FOR_C, type CodePack } from './extra-for-c';
 import { EXTRA_FOR_CPP } from './extra-for-cpp';
 import { EXTRA_FOR_JAVA } from './extra-for-java';
+import { EXTRA_QUESTIONS } from './programs-extra';
 
 export type Lang = 'C' | 'C++' | 'Java';
 export type Runner = (input: string) => string;
@@ -126,7 +127,10 @@ function finalize(raw: RawProgram[]): DebugProgram[] {
   });
 }
 
-export const PROGRAMS: DebugProgram[] = finalize([...C_QUESTIONS, ...CPP_QUESTIONS, ...JAVA_QUESTIONS]);
+export const PROGRAMS: DebugProgram[] = [
+  ...finalize([...C_QUESTIONS, ...CPP_QUESTIONS, ...JAVA_QUESTIONS]),
+  ...EXTRA_QUESTIONS,
+];
 
 export function programsByLang(lang: Lang): DebugProgram[] {
   return PROGRAMS.filter((p) => p.variants[lang] !== undefined);

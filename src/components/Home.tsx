@@ -78,7 +78,7 @@ export default function Home({ progress, go }: { progress: Progress; go: (r: Rou
           'debug',
           'Debugging Round',
           'Exam · 20 minutes',
-          'Capgemini-style debugging assessment: 30 previously asked questions in C, C++ and Java. Fix the buggy program so every hidden test passes — your code is compiled and executed for real.',
+          'Capgemini-style debugging assessment: 80 questions in C, C++ and Java. Fix the buggy program so every hidden test passes — your code is compiled and executed for real.',
           <Bug size={24} />,
         )}
       </div>

@@ -311,7 +311,7 @@ export default function DebugGame({ mode, onHome, onRecord, progress, resetKey }
                 <li>Validate edge cases before submitting: empty input, single element, negative values, duplicates and boundary values.</li>
               </ol>
               <div className="mt-4 rounded-md border p-3 text-xs leading-relaxed" style={{ borderColor: '#e6d4a8', background: '#fffaf0', color: '#7a5a12' }}>
-                <strong>About this simulator:</strong> the 30-question bank is built from problems previously reported in
+                <strong>About this simulator:</strong> the 80-question bank is built from problems previously reported in
                 Capgemini rounds (2022–2026) and the official debugging sample. Every run compiles and executes your real code.
                 Wording in the live assessment may differ.
               </div>
@@ -334,7 +334,7 @@ export default function DebugGame({ mode, onHome, onRecord, progress, resetKey }
     return (
       <div className="cap-shell">
         <CapTopBar title="Debugging Assessment — Practice" onExit={onHome}>
-          <span className="cap-meta">30 previously asked questions</span>
+          <span className="cap-meta">80 debugging questions</span>
         </CapTopBar>
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-6xl px-4 py-7 sm:px-6">
@@ -345,7 +345,7 @@ export default function DebugGame({ mode, onHome, onRecord, progress, resetKey }
                 </p>
                 <h1 className="mt-1 text-2xl font-bold text-[#12284c]">Previously asked questions</h1>
                 <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[#5a6d80]">
-                  30 debugging problems based on questions reported in Capgemini rounds (2022–2026) and the official
+                  80 debugging problems covering patterns reported in Capgemini rounds (2022–2026) and the official
                   debugging sample. Open any question to fix the code — your edits are compiled and run for real.
                 </p>
               </div>
